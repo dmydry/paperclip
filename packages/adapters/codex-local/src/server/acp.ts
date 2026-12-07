@@ -198,9 +198,12 @@ async function prepareCodexRemoteManagedHome(
   }
   // API-key runs do not rotate a subscription refresh token. Keep their
   // sandbox auth out of the shared subscription copy-back path altogether.
+  // An explicit empty binding suppresses the controller key. A managed
+  // connection never inherits an unrelated controller credential.
+  const host = input.config.managedAiConnection ? {} : process.env;
   const apiKeyAuth = Boolean(
-    env.OPENAI_API_KEY?.trim() || env.CODEX_API_KEY?.trim()
-    || (!input.config.managedAiConnection && (process.env.OPENAI_API_KEY?.trim() || process.env.CODEX_API_KEY?.trim())),
+    (env.OPENAI_API_KEY ?? host.OPENAI_API_KEY)?.trim()
+    || (env.CODEX_API_KEY ?? host.CODEX_API_KEY)?.trim(),
   );
   // Curated allowlist temp dir (auth/config/skills only); caller owns cleanup.
   const stagedCodexHomeDir = await stageCodexHomeForSync(effectiveCodexHome, { runId });
