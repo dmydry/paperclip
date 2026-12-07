@@ -1195,6 +1195,10 @@ async function prepareHeartbeatWorkspaceLocked(db: Db, input: HeartbeatWorkspace
       if (wake) wake.executionContinuation = continuation;
     }
   }
+  // Environment selection already validated the binding and private path of
+  // this retained task directory. It is not the shared Git checkout.
+  const retainedTaskDirectoryCwd = input.task.freshWorkspace?.mode === "reuse_current_workspace"
+    && reusedExecutionWorkspace ? input.task.freshWorkspace.cwd : null;
   // Remote/native/plugin providers prove isolation at their own boundary.
   // A local legacy Git-worktree request may not fall back to its source checkout.
   if (!controllerOnly && !remoteAuthority && !pluginTaskWorkspace && !pluginPrepared
@@ -1203,7 +1207,7 @@ async function prepareHeartbeatWorkspaceLocked(db: Db, input: HeartbeatWorkspace
     requestedStrategy: latestWorkspaceStrategyType,
     resolvedWorkspace,
     executionWorkspace,
-    isolatedTaskDirectoryCwd: useIsolatedTaskDirectory ? resolvedWorkspace.cwd : validatedFreshWorkspaceCwd,
+    isolatedTaskDirectoryCwd: useIsolatedTaskDirectory ? resolvedWorkspace.cwd : validatedFreshWorkspaceCwd ?? retainedTaskDirectoryCwd,
   })) {
     throw new WorkspaceValidationFailure("An isolated task worktree is required; the shared source checkout is not an execution workspace.", {
       reason: "isolated_workspace_required", issueId,

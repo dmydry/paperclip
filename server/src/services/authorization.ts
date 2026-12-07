@@ -360,6 +360,8 @@ type IssueAuthorizationRow = {
   assigneeUserId: string | null;
   checkoutRunId: string | null;
   executionRunId: string | null;
+  conversationAgentId: string | null;
+  conversationUserId: string | null;
   status: string;
   executionPolicy: unknown;
   originKind: string | null;
@@ -961,7 +963,8 @@ function createAuthorizationService(db: Db | DbTransaction, readSnapshot?: ReadA
       const rows = await db.select({
         id: issues.id, companyId: issues.companyId, projectId: issues.projectId, parentId: issues.parentId,
         assigneeAgentId: issues.assigneeAgentId, assigneeUserId: issues.assigneeUserId, checkoutRunId: issues.checkoutRunId,
-        executionRunId: issues.executionRunId,
+        executionRunId: issues.executionRunId, conversationAgentId: issues.conversationAgentId,
+        conversationUserId: issues.conversationUserId,
         status: issues.status, executionPolicy: issues.executionPolicy, originKind: issues.originKind, originId: issues.originId,
         visibility: issues.visibility, privacyRootIssueId: issues.privacyRootIssueId,
         responsibleUserId: issues.responsibleUserId, createdByUserId: issues.createdByUserId,
@@ -1223,6 +1226,8 @@ function createAuthorizationService(db: Db | DbTransaction, readSnapshot?: ReadA
         assigneeUserId: issues.assigneeUserId,
         checkoutRunId: issues.checkoutRunId,
         executionRunId: issues.executionRunId,
+        conversationAgentId: issues.conversationAgentId,
+        conversationUserId: issues.conversationUserId,
         status: issues.status,
         executionPolicy: issues.executionPolicy,
         originKind: issues.originKind,
@@ -2524,11 +2529,18 @@ function createAuthorizationService(db: Db | DbTransaction, readSnapshot?: ReadA
       input.actor.runId &&
       !runIssueCommentTarget
     ) {
-      return deny({
-        action: input.action,
-        reason: "deny_missing_grant",
-        explanation: "Run-scoped agents may comment only on the current run issue, its direct parent, or its direct children.",
-      });
+      const target = input.resource.type === "issue" && input.resource.issueId
+        ? await loadIssue(input.resource.issueId) : null;
+      // Chats have stricter delivery checks (run, recipient and source privacy)
+      // at addComment, separate from the task parent/child relationship.
+      if (!target || target.companyId !== companyId || !target.conversationAgentId
+        || !target.conversationUserId || target.conversationUserId !== input.actor.onBehalfOfUserId) {
+        return deny({
+          action: input.action,
+          reason: "deny_missing_grant",
+          explanation: "Run-scoped agents may comment only on the current run issue, its direct parent, or its direct children.",
+        });
+      }
     }
 
     const visibleIssueWriteDecision =

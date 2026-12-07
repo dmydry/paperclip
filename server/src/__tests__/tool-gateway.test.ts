@@ -5049,29 +5049,35 @@ rl.on("line", (line) => {
     const agent = await createAgent(db, company.id);
     const { run } = await createIssueAndRun(db, company.id, agent.id);
     const fake = await startFakeRemoteMcpServer((req) => ({
-      delayMs: 10_050,
+      delayMs: 75,
       body: { jsonrpc: "2.0", id: req.body?.id,
         result: { content: [{ type: "text", text: "preflight passed" }] } },
     }));
     try {
       const remote = await createRemoteMcpTool(db, company.id, {
         applicationKey: "bounded-preflight", toolName: "inspect_backend_preflight",
-        url: fake.url, connectionConfig: { toolTimeoutMs: 30_000 },
+        url: fake.url, connectionConfig: { toolTimeoutMs: 45_000 },
       });
       await allowAllToolsForAgent(db, company.id, agent.id);
       const gateway = createTestToolGatewayService(db);
       const session = await gateway.createSession({ companyId: company.id, agentId: agent.id, runId: run.id });
       const name = expectedConnectedToolName({ applicationKey: remote.application.applicationKey,
         connectionId: remote.connection.id, toolName: remote.catalogEntry.toolName });
-      await expect(gateway.executeTool({ sessionToken: session.token, tool: name,
-        parameters: { key: "preflight", value: "exact-head" } })).resolves.toMatchObject({ status: "completed" });
+      const timer = vi.spyOn(globalThis, "setTimeout");
+      try {
+        await expect(gateway.executeTool({ sessionToken: session.token, tool: name,
+          parameters: { key: "preflight", value: "exact-head" } })).resolves.toMatchObject({ status: "completed" });
+        expect(timer.mock.calls.some((call) => call[1] === 45_000)).toBe(true);
+      } finally {
+        timer.mockRestore();
+      }
       expect(fake.requests).toHaveLength(1);
       const [connection] = await db.select().from(toolConnections).where(eq(toolConnections.id, remote.connection.id));
       expect(connection.healthStatus).toBe("ok");
     } finally {
       await fake.close();
     }
-  }, 35_000);
+  });
 
   it.each([
     { name: "connection budget", configured: 10, explicit: undefined },
@@ -5102,9 +5108,9 @@ rl.on("line", (line) => {
 
   it.each([
     { configured: 120_000, expected: 60_000 },
-    { configured: "30000", expected: 10_000 },
-    { configured: undefined, expected: 10_000 },
-    { configured: Number.NaN, expected: 10_000 },
+    { configured: "20000", expected: 30_000 },
+    { configured: undefined, expected: 30_000 },
+    { configured: Number.NaN, expected: 30_000 },
   ])("bounds the default remote MCP budget for $configured", async ({ configured, expected }) => {
     const company = await createCompany(db);
     const agent = await createAgent(db, company.id);

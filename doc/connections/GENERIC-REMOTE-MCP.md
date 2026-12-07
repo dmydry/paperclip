@@ -154,11 +154,11 @@ real request.
 
 ## Remote tool call timeout
 
-Remote MCP calls without an explicit caller budget default to 10 seconds.
+Remote MCP HTTP calls, including streamed responses, default to 30 seconds.
 Operators can set `config.toolTimeoutMs` through the existing connection API
 for a provider that needs a longer interactive window, such as a read-only
 release preflight. The value must be a finite number; execution clamps it to
-1–60,000 milliseconds. Invalid or missing values use the 10-second default.
+1–60,000 milliseconds. Invalid or missing values use the 30-second default.
 An explicit caller timeout takes precedence. Approved actions continue to use
 `config.approvedExecutionTimeoutMs`, independently of this interactive setting.
 Changing the timeout does not grant access, bypass approval, or replay a call.
