@@ -41,7 +41,10 @@ describe.skipIf(!support.supported)("server-owned pre-dispatch cancellation proo
     "issue_dependencies_blocked", "issue_paused", "issue_terminal_status", "issue_assignee_changed", "issue_execution_lock_changed",
   ])("retains the no-provider wait for %s, including a claimed running row", async errorCode => {
     for (const claimed of [false, true]) {
-      const run = await fixture(errorCode, claimed ? { startedAt: new Date(), runtimeModeResolvedAt: new Date() } : {});
+      const run = await fixture(errorCode, claimed ? { startedAt: new Date(), runtimeModeResolvedAt: new Date(), resultJson: {
+        stopReason: errorCode, timeoutSource: "stale_queued_run_gate",
+        executionRecovery: { kind: "pre_dispatch", source: "stale_queued_run_gate", providerWorkStarted: false, claimedBeforeDispatch: true },
+      } } : {});
       expect(legacyExecutionNeedsReconciliation(run)).toBe(true);
       expect(await legacyExecutionNeedsReconciliationWithEvidence(db, run)).toBe(false);
       await db.insert(heartbeatRunEvents).values({ companyId: run.companyId, agentId: run.agentId, runId: run.id, seq: 1, eventType: "adapter.invoke" });

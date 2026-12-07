@@ -1233,6 +1233,7 @@ export function createPostgresRunDispatchAdapter(
                   kind: "pre_dispatch",
                   source: "stale_queued_run_gate",
                   providerWorkStarted: false,
+                  claimedBeforeDispatch: expectedStatus === "running",
                 } }
               : {}),
           },

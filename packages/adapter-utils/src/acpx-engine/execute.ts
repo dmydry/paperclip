@@ -4990,11 +4990,11 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
             ...classified,
             // A local OS spawn rejection is evidence that no provider started,
             // not an ambiguous interrupted action. Do not infer this from a
-            // handshake phase/message alone or from remote/provider errors.
+            // handshake message. Stock ACPX retains the OS error as its cause.
             ...(startupExecutionTarget?.kind !== "remote" && !prepared.processSessionBridge &&
-              !processIdentitySink.latest && err instanceof Error &&
-              (err as NodeJS.ErrnoException).code === "E2BIG" &&
-              (err as NodeJS.ErrnoException).syscall === "spawn"
+              !processIdentitySink.latest && [err, err instanceof Error ? err.cause : null].some(
+                (error) => error instanceof Error && (error as NodeJS.ErrnoException).code === "E2BIG" &&
+                  (error as NodeJS.ErrnoException).syscall === "spawn")
               ? { executionRecovery: { kind: "bootstrap" as const, providerWorkStarted: false as const } }
               : {}),
             ...billingFields,

@@ -82,6 +82,8 @@ export async function isPreDispatchReviewWaitVerified(db: Db, run: Run): Promise
   // fork receipt still needs the normal proof below; a conflicting receipt or
   // a previously executed attempt cannot be excused by a generic gate result.
   if (hasForkGateReceipt && (run.scheduledRetryAttempt !== 0 || (recovery !== undefined && !validForkGateReceipt))) return false;
+  if (!run.finishedAt || ["nativeExecutionInput", "nativeWorkspaceSync", "remoteWorkspace",
+    "nativeWorkspaceFinalizationOwner", "sessionCheckpoint"].some(key => key in (run.runnerProfileJson ?? {}))) return false;
   if (run.runtimeMode === "legacy" && run.status === "cancelled" && run.finishedAt !== null &&
       (staleDispatchErrorCodes.some(errorCode => errorCode === run.errorCode) || isUnclaimedControlPlaneCancellationCandidate(run)) &&
       [run.startedAt, run.runtimeModeResolvedAt, run.processPid, run.processGroupId, run.processStartedAt,
@@ -96,6 +98,9 @@ export async function isPreDispatchReviewWaitVerified(db: Db, run: Run): Promise
   // gate. Preserve those waits, but never let their row receipt bypass proof.
   const ownedGateCancellation = run.runtimeMode === "legacy" && run.status === "cancelled"
     && hasForkGateReceipt && validForkGateReceipt
+    && (recovery?.claimedBeforeDispatch === true || (run.startedAt === null && run.runtimeModeResolvedAt === null
+      && run.controllerBootId === null && run.controllerLeaseExpiresAt === null))
+    && (run.executionStage === null || (recovery?.claimedBeforeDispatch === true && run.executionStage === "preparing"))
     && run.processPid === null && run.processGroupId === null && run.processStartedAt === null
     && run.nativeIssueId === null && run.nativeSessionId === null && run.sessionIdAfter === null;
   if (!isPreDispatchReviewWait(run) && !ownedGateCancellation) return false;
