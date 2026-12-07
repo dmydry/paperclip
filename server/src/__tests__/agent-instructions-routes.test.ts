@@ -115,7 +115,9 @@ const routeModules = hoistModuleGraph(() => {
   return { agentRoutes, errorHandler };
 });
 
-async function createApp(actor: Record<string, unknown> = boardActor(), db: Record<string, unknown> = {}) {
+async function createApp(actor: Record<string, unknown> = boardActor(), db: Record<string, unknown> = {
+  select: () => ({ from: () => ({ where: async () => [] }) }),
+}) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {

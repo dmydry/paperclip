@@ -1,4 +1,6 @@
 import { channel } from "node:diagnostics_channel";
+import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { mock } from "node:test";
 import type { Db } from "@paperclipai/db";
 import type { Socket } from "node:net";
@@ -19,6 +21,13 @@ if (fakeClock) {
 }
 
 if (process.env.PAPERCLIP_MAINTENANCE_GITHUB_ORIGIN) {
+  const lookup = dns.lookup;
+  // Activation validates DNS before the fixture's loopback fetch can run.
+  mock.method(dns, "lookup", (hostname: string, options?: Parameters<typeof lookup>[1]) =>
+    hostname === "api.github.com" && typeof options === "object" && options.all
+      ? Promise.resolve([{ address: "8.8.8.8", family: 4 }])
+      : lookup(hostname, options));
+  syncBuiltinESMExports();
   const fetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());

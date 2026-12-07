@@ -1,5 +1,6 @@
 import express from "express";
 import request from "supertest";
+import { getTableName } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogActivityInput } from "../services/activity-log.js";
 import { hoistModuleGraph } from "./helpers/hoist-module-graph.js";
@@ -226,9 +227,18 @@ describe("issue comment cancel routes", () => {
     });
     const db = {
       select: vi.fn(() => ({
-        from: vi.fn(() => ({
+        from: vi.fn((table: Parameters<typeof getTableName>[0]) => ({
           where: vi.fn(() => ({
-            orderBy: vi.fn(async () => mockAuthoritativeQueueWakes),
+            orderBy: vi.fn(async () => {
+              const name = getTableName(table);
+              if (name === "issues") return [makeIssue()];
+              if (name === "agents") {
+                return ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"]
+                  .map(id => ({ id, companyId: "company-1", permissions: null }));
+              }
+              return mockAuthoritativeQueueWakes;
+            }),
+            limit: vi.fn(async () => []),
             // Agent mutation guards read a single row (no task-watchdog run here).
             then: (resolve: (rows: unknown[]) => unknown, reject?: (error: unknown) => unknown) =>
               Promise.resolve([]).then(resolve, reject),
@@ -444,8 +454,24 @@ describe("issue comment cancel routes", () => {
     const res = await request(await installActor(createApp(), agent))
       .delete("/api/issues/11111111-1111-4111-8111-111111111111/comments/comment-1?mode=cancel");
 
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.status, describeResponse(res)).toBe(200);
     expect(mockIssueService.removeComment).toHaveBeenCalledWith("comment-1");
+  });
+
+  it.each([
+    { mode: "?mode=cancel", authorAgentId: "22222222-2222-4222-8222-222222222222", status: 403 },
+    { mode: "", authorAgentId: "33333333-3333-4333-8333-333333333333", status: 409 },
+  ])("does not let an agent discard another author's comment or delete under another checkout ($status)", async ({ mode, authorAgentId, status }) => {
+    mockAccessService.decide.mockImplementation(async ({ action }: { action: string }) => ({
+      action, allowed: true, reason: "allow_default", explanation: "Fixture task is visible",
+    }));
+    mockIssueService.getComment.mockResolvedValue(makeComment({ authorUserId: null, authorAgentId }));
+    const agent = { type: "agent", agentId: "33333333-3333-4333-8333-333333333333", companyId: "company-1", runId: "run-9", source: "agent_key" };
+    const res = await request(await installActor(createApp(), agent))
+      .delete(`/api/issues/11111111-1111-4111-8111-111111111111/comments/comment-1${mode}`);
+    expect(res.status, describeResponse(res)).toBe(status);
+    expect(mockIssueService.removeComment).not.toHaveBeenCalled();
+    expect(mockIssueService.tombstoneComment).not.toHaveBeenCalled();
   });
 
   it("returns 404 instead of the author-only denial when a non-author cannot read the task", async () => {

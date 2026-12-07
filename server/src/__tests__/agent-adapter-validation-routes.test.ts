@@ -233,7 +233,7 @@ describe("agent routes adapter validation", () => {
     }));
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect(mockAgentService.update).toHaveBeenCalledWith(existing.id, expect.objectContaining({
-      adapterConfig: expect.objectContaining({ model: "new", env: existing.adapterConfig.env }),
+      adapterConfig: expect.objectContaining({ model: "new", env: expect.objectContaining(existing.adapterConfig.env) }),
       metadata: { ...existing.metadata, label: "new" },
     }), expect.objectContaining({ expectedConfigurationRevision: loaded.body.configurationRevision }));
     expect(mockAgentService.update.mock.calls[0][1].adapterConfig).not.toHaveProperty("removeMe");

@@ -82,6 +82,11 @@ const mockRunnerGoalService = vi.hoisted(() => ({
 }));
 
 function registerModuleMocks() {
+  vi.doMock("../services/execution-blocker.js", async (original) => ({
+    ...await original<typeof import("../services/execution-blocker.js")>(),
+    getExecutionBlocker: vi.fn(async () => null),
+  }));
+
   vi.doMock("../services/queued-interaction-response.js", () => ({
     hasQueuedInteractionResponse: mockHasQueuedInteractionResponse,
   }));

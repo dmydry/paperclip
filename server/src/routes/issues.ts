@@ -17662,10 +17662,11 @@ export function issueRoutes(
             typeof wakeup.payload.issueId === "string"
               ? wakeup.payload.issueId
               : issue.id;
-          // A person's saved input must reach the queue's durable wait/repair path.
-          const savedUserComment = actor.actorType === "user" && comment && agentId === issue.assigneeAgentId
+          // Only workspace repair needs to carry saved input across an execution hold.
+          const savedRepairComment = commentWakeBlocker?.workspaceRepairRequired === true
+            && actor.actorType === "user" && comment && agentId === issue.assigneeAgentId
             && wakeup.requestedByActorType === "user" && wakeup.payload?.commentId === comment.id;
-          if (commentWakeBlocker && wakeIssueId === issue.id && !savedUserComment) return;
+          if (commentWakeBlocker && wakeIssueId === issue.id && !savedRepairComment) return;
           // Provider turns use the task identifier as their session key. Board
           // messages must resume that same session instead of creating a UUID-keyed fork.
           if (wakeIssueId === issue.id && issue.externalConversationState && issue.identifier) {
@@ -20075,6 +20076,7 @@ export function issueRoutes(
   router.delete("/issues/:id/comments/:commentId", async (req, res) => {
     const id = req.params.id as string;
     const commentId = req.params.commentId as string;
+    const deleteMode = req.query.mode === "cancel" ? "cancel" : "delete";
     const issue = await getAccessibleResource(
       req,
       res,
@@ -20082,7 +20084,10 @@ export function issueRoutes(
       "Issue not found",
     );
     if (!issue) return;
-    if (!(await assertAgentIssueMutationAllowed(req, res, issue))) return;
+    // Canceling an author's queued input does not mutate the checked-out task.
+    if (deleteMode === "cancel") {
+      if (!(await assertAgentIssueCommentAllowed(req, res, issue))) return;
+    } else if (!(await assertAgentIssueMutationAllowed(req, res, issue))) return;
 
     const comment = await svc.getComment(commentId);
     if (!comment || comment.issueId !== id) {
@@ -20095,7 +20100,6 @@ export function issueRoutes(
       actor.actorType === "agent"
         ? comment.authorAgentId === actor.agentId
         : comment.authorUserId === actor.actorId;
-    const deleteMode = req.query.mode === "cancel" ? "cancel" : "delete";
 
     const authoritativeQueueWake = issue.assigneeAgentId
       ? await db
@@ -21291,10 +21295,10 @@ export function issueRoutes(
             typeof wakeup.payload.issueId === "string"
               ? wakeup.payload.issueId
               : currentIssue.id;
-          // Queue admission still holds provider work until stop/repair is proven.
-          const savedUserComment = actor.actorType === "user" && agentId === currentIssue.assigneeAgentId
+          const savedRepairComment = commentWakeBlocker?.workspaceRepairRequired === true
+            && actor.actorType === "user" && agentId === currentIssue.assigneeAgentId
             && wakeup.requestedByActorType === "user" && wakeup.payload?.commentId === comment.id;
-          if (commentWakeBlocker && wakeIssueId === currentIssue.id && !savedUserComment) return;
+          if (commentWakeBlocker && wakeIssueId === currentIssue.id && !savedRepairComment) return;
           const key = `${agentId}:${wakeIssueId}`;
           if (wakeups.has(key)) return;
           if (wakeIssueId === currentIssue.id && issue.externalConversationState && currentIssue.identifier) {

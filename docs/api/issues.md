@@ -354,7 +354,9 @@ Use the queue ID and revision from the queue response. Board users with access t
 the task can discard their own queued comments and comments authored by agents.
 Other people's queued comments remain author-only. Editing remains author-only.
 Agents cancel their own queued comments through
-`DELETE /api/issues/{issueId}/comments/{commentId}?mode=cancel`.
+`DELETE /api/issues/{issueId}/comments/{commentId}?mode=cancel` while they still
+have comment access to the issue, even during the assignee's run. This does not
+grant permission to modify the issue or delete a published comment.
 
 The discard removes the pending comment and its queue linkage. Removing the last
 entry also cancels its queued continuation. A changed queue or a message that is
