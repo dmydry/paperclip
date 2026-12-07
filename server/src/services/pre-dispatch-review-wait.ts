@@ -78,9 +78,10 @@ export async function isPreDispatchReviewWaitVerified(db: Db, run: Run): Promise
   const validForkGateReceipt = recovery?.kind === "pre_dispatch" &&
     recovery.source === "stale_queued_run_gate" && recovery.providerWorkStarted === false &&
     run.scheduledRetryAttempt === 0 && run.errorCode !== null && run.resultJson?.stopReason === run.errorCode;
-  // A newer generic gate diagnostic is not allowed to override contradictory
-  // evidence in a historical fork receipt, even if the row is otherwise bare.
-  if (hasForkGateReceipt && !validForkGateReceipt) return false;
+  // Both dispatchers emit this timeout source. An upstream row without the
+  // fork receipt still needs the normal proof below; a conflicting receipt or
+  // a previously executed attempt cannot be excused by a generic gate result.
+  if (hasForkGateReceipt && (run.scheduledRetryAttempt !== 0 || (recovery !== undefined && !validForkGateReceipt))) return false;
   if (run.runtimeMode === "legacy" && run.status === "cancelled" && run.finishedAt !== null &&
       (staleDispatchErrorCodes.some(errorCode => errorCode === run.errorCode) || isUnclaimedControlPlaneCancellationCandidate(run)) &&
       [run.startedAt, run.runtimeModeResolvedAt, run.processPid, run.processGroupId, run.processStartedAt,

@@ -49,6 +49,20 @@ describe.skipIf(!support.supported)("server-owned pre-dispatch cancellation proo
     }
   });
 
+  it("recognizes an upstream review wait without a fork receipt only before dispatch", async () => {
+    const errorCode = "issue_continuation_waiting_on_review";
+    const resultJson = { stopReason: errorCode, timeoutSource: "stale_queued_run_gate" };
+    const run = await fixture(errorCode, { resultJson });
+    expect(await legacyExecutionNeedsReconciliationWithEvidence(db, run)).toBe(false);
+
+    const retry = await fixture(errorCode, { resultJson, scheduledRetryAttempt: 1 });
+    expect(await legacyExecutionNeedsReconciliationWithEvidence(db, retry)).toBe(true);
+
+    await db.insert(heartbeatRunEvents).values({ companyId: run.companyId, agentId: run.agentId,
+      runId: run.id, seq: 1, eventType: "adapter.invoke" });
+    expect(await legacyExecutionNeedsReconciliationWithEvidence(db, run)).toBe(true);
+  });
+
   it.each([
     { scheduledRetryAttempt: 1 }, { processPid: 1234 }, { sessionIdAfter: "provider-session" },
     { resultJson: { stopReason: "issue_dependencies_blocked", timeoutSource: "stale_queued_run_gate",
