@@ -4,6 +4,17 @@ import { agents, companies, createDb, heartbeatRunEvents, heartbeatRuns } from "
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "../__tests__/helpers/embedded-postgres.js";
 import { legacyExecutionNeedsReconciliation, legacyExecutionNeedsReconciliationWithEvidence } from "./legacy-execution-recovery.js";
 
+it("can exclude a bootstrap failure only when the provider never started", () => {
+  const failed = { runtimeMode: "legacy", status: "failed", errorCode: "acpx_session_init_failed" };
+  for (const providerWorkStarted of [false, true, undefined]) {
+    expect(legacyExecutionNeedsReconciliation({
+      ...failed, resultJson: providerWorkStarted === undefined ? {} : {
+        executionRecovery: { kind: "bootstrap", providerWorkStarted },
+      },
+    })).toBe(providerWorkStarted !== false);
+  }
+});
+
 const support = await getEmbeddedPostgresTestSupport();
 describe.skipIf(!support.supported)("server-owned pre-dispatch cancellation proof", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;

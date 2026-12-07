@@ -49,13 +49,16 @@ describe("nextCronTickInTimeZone formatter caching", () => {
     expect(next!.toISOString()).toBe("2026-07-01T10:30:00.000Z");
   });
 
-  it("computes the next daily UTC occurrence", () => {
+  it.each([
+    ["UTC", "2026-06-21T00:00:00.000Z"],
+    ["Asia/Makassar", "2026-06-20T16:00:00.000Z"],
+  ])("computes the next local midnight in %s", (zone, expected) => {
     const next = nextCronTickInTimeZone(
       "0 0 * * *",
-      "UTC",
+      zone,
       new Date("2026-06-20T08:00:00Z"),
     );
-    expect(next?.toISOString()).toBe("2026-06-21T00:00:00.000Z");
+    expect(next?.toISOString()).toBe(expected);
   });
 
   it("does not construct a new Intl.DateTimeFormat per minute-step", () => {

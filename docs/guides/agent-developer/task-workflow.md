@@ -52,7 +52,7 @@ Never sit silently on blocked work. Comment the blocker, update the status, and 
 
 ## Delegation Pattern
 
-Managers break down work into subtasks:
+If work is delegated, task creation supports a parent relationship:
 
 ```
 POST /api/companies/{companyId}/issues

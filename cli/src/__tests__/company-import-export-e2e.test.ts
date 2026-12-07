@@ -12,14 +12,16 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { createStoredZipArchive } from "./helpers/zip.js";
+import { CliServerStartupError, retryCliServerStartup } from "./helpers/server-startup.js";
 import { removeTestHome } from "../../../tests/helpers/remove-test-home.js";
+import { PAPERCLIP_RUNTIME_INFO_FILENAME, readRuntimeInfo } from "../runtime-info.js";
 
 const execFileAsync = promisify(execFile);
 type ServerProcess = ReturnType<typeof spawn>;
 
-async function getAvailablePort(): Promise<number> {
+async function reserveRequestedPort(): Promise<{ port: number; release: () => Promise<void> }> {
   return await new Promise((resolve, reject) => {
-    const server = net.createServer();
+    const server = net.createServer((socket) => socket.destroy());
     server.unref();
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -29,9 +31,11 @@ async function getAvailablePort(): Promise<number> {
         return;
       }
       const { port } = address;
-      server.close((error) => {
-        if (error) reject(error);
-        else resolve(port);
+      resolve({
+        port,
+        release: () => new Promise<void>((resolveClose, rejectClose) => {
+          server.close((error) => error ? rejectClose(error) : resolveClose());
+        }),
       });
     });
   });
@@ -198,14 +202,13 @@ async function stopServerProcess(child: ServerProcess | null) {
     } catch {
       // The process group may already be gone.
     }
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       child.kill(signal);
     }
   };
 
   killServerProcessGroup("SIGTERM");
-  if (child.exitCode !== null) return;
-
+  if (child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
     setTimeout(() => {
@@ -260,37 +263,44 @@ async function runCliJson<T>(
   return JSON.parse(stdout.slice(jsonStart)) as T;
 }
 
+// `paperclipai run` loads the CLI and the whole server graph from source
+// through tsx. The test runner gives every run a fresh TMPDIR, so tsx's
+// transform cache is always cold: startup then costs about twice a warm start
+// (11.5 s against 5.2 s from "Starting Paperclip server..." to the first server
+// log on an idle 16-core machine). On contended 4-vCPU CI runners the hooks of
+// passing runs took 15-25 s, and the old 30 s budget failed in the tail. This budget
+// matches the 90 s test-body timeout; a child that exits early still fails at
+// once.
+const SERVER_STARTUP_TIMEOUT_MS = 90_000;
+
 async function waitForServer(
-  apiBase: string,
+  instanceId: string,
+  runtimeInfoPath: string,
   child: ServerProcess,
   output: { stdout: string[]; stderr: string[] },
+  deadline: number,
 ) {
-  const startedAt = Date.now();
-  // This boots the complete source server and migrates an empty database, not
-  // just the CLI. Allow cold imports on a bounded Linux worker, while retaining
-  // an explicit readiness deadline and failing immediately on child exit.
-  while (Date.now() - startedAt < 120_000) {
+  while (Date.now() < deadline) {
     if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `paperclipai run exited before healthcheck succeeded.\nstdout:\n${output.stdout.join("")}\nstderr:\n${output.stderr.join("")}`,
-      );
+      throw new CliServerStartupError(output.stdout.join(""), output.stderr.join(""), child.exitCode);
     }
 
-    try {
-      const res = await fetch(`${apiBase}/api/health`, { signal: AbortSignal.timeout(1_000) });
-      if (res.ok && (await res.json() as { status?: string }).status === "ok") {
-        console.info(`CLI e2e server ready after ${Date.now() - startedAt}ms`);
-        return;
+    const runtime = readRuntimeInfo(instanceId, runtimeInfoPath);
+    if (runtime && runtime.pid === child.pid) {
+      const apiBase = `http://127.0.0.1:${runtime.port}`;
+      try {
+        const res = await fetch(`${apiBase}/api/health`, { signal: AbortSignal.timeout(1_000) });
+        if (res.ok) return apiBase;
+      } catch {
+
       }
-    } catch {
-      // Server is still starting.
     }
 
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 
   throw new Error(
-    `Timed out waiting for ${apiBase}/api/health.\nstdout:\n${output.stdout.join("")}\nstderr:\n${output.stderr.join("")}`,
+    `Timed out waiting for the child server recorded in ${runtimeInfoPath}.\nstdout:\n${output.stdout.join("")}\nstderr:\n${output.stderr.join("")}`,
   );
 }
 
@@ -303,6 +313,7 @@ describeEmbeddedPostgres("paperclipai company import/export e2e", () => {
   let cliShellHome = "";
   let paperclipInstanceId = "";
   let serverProcess: ServerProcess | null = null;
+  let requestedPortReservation: Awaited<ReturnType<typeof reserveRequestedPort>> | null = null;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
 
   beforeAll(async () => {
@@ -316,40 +327,56 @@ describeEmbeddedPostgres("paperclipai company import/export e2e", () => {
     mkdirSync(cliShellHome, { recursive: true });
 
     tempDb = await startEmbeddedPostgresTestDatabase("paperclip-company-cli-db-");
+    const { connectionString } = tempDb;
+    const startupDeadline = Date.now() + SERVER_STARTUP_TIMEOUT_MS;
+    apiBase = await retryCliServerStartup(async () => {
+      await stopServerProcess(serverProcess);
+      await requestedPortReservation?.release();
+      requestedPortReservation = null;
+      requestedPortReservation = await reserveRequestedPort();
+      const { port } = requestedPortReservation;
+      writeTestConfig(configPath, tempRoot, port, connectionString);
 
-    const port = await getAvailablePort();
-    writeTestConfig(configPath, tempRoot, port, tempDb.connectionString);
-    apiBase = `http://127.0.0.1:${port}`;
+      const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+      const output = { stdout: [] as string[], stderr: [] as string[] };
+      const child = spawn(
+        process.execPath,
+        ["--import", createRequire(import.meta.url).resolve("tsx"), path.join(repoRoot, "cli/src/index.ts"), "run", "--config", configPath],
+        {
+          cwd: repoRoot,
+          detached: process.platform !== "win32",
+          env: createServerEnv(configPath, port, connectionString, {
+            paperclipHome,
+            instanceId: paperclipInstanceId,
+            shellHome: cliShellHome,
+          }),
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      serverProcess = child;
+      child.stdout?.on("data", (chunk) => {
+        output.stdout.push(String(chunk));
+      });
+      child.stderr?.on("data", (chunk) => {
+        output.stderr.push(String(chunk));
+      });
 
-    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-    const output = { stdout: [] as string[], stderr: [] as string[] };
-    const child = spawn(
-      process.execPath,
-      ["--import", createRequire(import.meta.url).resolve("tsx"), path.join(repoRoot, "cli/src/index.ts"), "run", "--config", configPath],
-      {
-        cwd: repoRoot,
-        detached: true,
-        env: createServerEnv(configPath, port, tempDb.connectionString, {
-          paperclipHome,
-          instanceId: paperclipInstanceId,
-          shellHome: cliShellHome,
-        }),
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    serverProcess = child;
-    child.stdout?.on("data", (chunk) => {
-      output.stdout.push(String(chunk));
+      const apiBase = await waitForServer(
+        paperclipInstanceId,
+        path.join(paperclipHome, "instances", paperclipInstanceId, PAPERCLIP_RUNTIME_INFO_FILENAME),
+        child,
+        output,
+        startupDeadline,
+      );
+      expect(new URL(apiBase).port).not.toBe(String(port));
+      return apiBase;
     });
-    child.stderr?.on("data", (chunk) => {
-      output.stderr.push(String(chunk));
-    });
-
-    await waitForServer(apiBase, child, output);
-  }, 150_000);
+    // Room for the embedded database start on top of the server budget.
+  }, SERVER_STARTUP_TIMEOUT_MS + 30_000);
 
   afterAll(async () => {
     await stopServerProcess(serverProcess);
+    await requestedPortReservation?.release();
     await tempDb?.cleanup();
     if (tempRoot) {
       removeTestHome(tempRoot);
