@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { toolActionRequests, toolConnections, toolInvocations, type Db } from "@paperclipai/db";
 import { writeToolReviewChange } from "./tool-review-work-notifications.js";
 
@@ -21,6 +21,8 @@ const invocationJoin = and(eq(toolInvocations.id, toolActionRequests.invocationI
   eq(toolInvocations.companyId, toolActionRequests.companyId));
 const connectionJoin = and(eq(toolConnections.id, toolInvocations.connectionId),
   eq(toolConnections.companyId, toolInvocations.companyId));
+// A SQL expression has no column encoder; bind the timestamp as a string.
+const dueBy = (now: Date) => sql`${deadline} <= ${now.toISOString()}::timestamptz`;
 
 export function toolReviewInterruptionService(db: Db, onSettled: (input: {
   actionRequestId: string;
@@ -44,9 +46,9 @@ export function toolReviewInterruptionService(db: Db, onSettled: (input: {
         const rows = await db.select({ request: toolActionRequests }).from(toolActionRequests)
           .innerJoin(toolInvocations, invocationJoin).leftJoin(toolConnections, connectionJoin)
           .where(and(
-          eq(toolActionRequests.status, "executing"), lte(deadline, now),
-          cursor ? gt(toolActionRequests.id, cursor) : undefined,
-        )).orderBy(asc(toolActionRequests.id)).limit(100);
+            eq(toolActionRequests.status, "executing"), dueBy(now),
+            cursor ? gt(toolActionRequests.id, cursor) : undefined,
+          )).orderBy(asc(toolActionRequests.id)).limit(100);
         for (const { request: row } of rows) {
           const settled = await writeToolReviewChange(db, row.companyId, async tx => {
             const [invocation] = await tx.select().from(toolInvocations)
@@ -57,7 +59,7 @@ export function toolReviewInterruptionService(db: Db, onSettled: (input: {
               request.updatedAt.getTime() !== row.updatedAt.getTime()) return null;
             const [due] = await tx.select({ id: toolActionRequests.id }).from(toolActionRequests)
               .innerJoin(toolInvocations, invocationJoin).leftJoin(toolConnections, connectionJoin)
-              .where(and(eq(toolActionRequests.id, row.id), lte(deadline, now))).limit(1);
+              .where(and(eq(toolActionRequests.id, row.id), dueBy(now))).limit(1);
             if (!due) return null;
             const completed = ["succeeded", "failed", "denied", "timed_out", "rate_limited", "cancelled"].includes(invocation.status);
             const status = invocation.status === "succeeded" ? "executed" as const : "failed" as const;

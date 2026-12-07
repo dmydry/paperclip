@@ -72,13 +72,20 @@ export function isPreDispatchReviewWait(
  * retained execution or cleanup evidence. Historical false holds must be
  * checked against the same evidence that gates explicit user admission. */
 export async function isPreDispatchReviewWaitVerified(db: Db, run: Run): Promise<boolean> {
-  if (hasWorkspaceRestoreFailure(run.resultJson)) return false;
+  if (hasWorkspaceRestoreFailure(run.resultJson) || hasRequiredWorkspaceRecovery(run.resultJson)) return false;
+  const recovery = run.resultJson?.executionRecovery as Record<string, unknown> | undefined;
+  const hasForkGateReceipt = run.resultJson?.timeoutSource === "stale_queued_run_gate";
+  const validForkGateReceipt = recovery?.kind === "pre_dispatch" &&
+    recovery.source === "stale_queued_run_gate" && recovery.providerWorkStarted === false &&
+    run.scheduledRetryAttempt === 0 && run.errorCode !== null && run.resultJson?.stopReason === run.errorCode;
+  // A newer generic gate diagnostic is not allowed to override contradictory
+  // evidence in a historical fork receipt, even if the row is otherwise bare.
+  if (hasForkGateReceipt && !validForkGateReceipt) return false;
   if (run.runtimeMode === "legacy" && run.status === "cancelled" && run.finishedAt !== null &&
       (staleDispatchErrorCodes.some(errorCode => errorCode === run.errorCode) || isUnclaimedControlPlaneCancellationCandidate(run)) &&
       [run.startedAt, run.runtimeModeResolvedAt, run.processPid, run.processGroupId, run.processStartedAt,
         run.nativeIssueId, run.nativeSessionId, run.sessionIdAfter, run.controllerBootId,
-        run.controllerLeaseExpiresAt, run.executionStage].every(value => value === null) &&
-      run.resultJson?.workspaceRestoreFailure !== "restore_unsafe_archive" && !hasRequiredWorkspaceRecovery(run.resultJson)) {
+        run.controllerLeaseExpiresAt, run.executionStage].every(value => value === null)) {
     const [unstarted] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(
       eq(heartbeatRuns.companyId, run.companyId), eq(heartbeatRuns.id, run.id), neverStartedDispatchCancellationPredicate(),
     )).limit(1);
@@ -86,11 +93,8 @@ export async function isPreDispatchReviewWaitVerified(db: Db, run: Run): Promise
   }
   // The fork also records dependency/pause/reassignment cancellations at this
   // gate. Preserve those waits, but never let their row receipt bypass proof.
-  const recovery = run.resultJson?.executionRecovery as Record<string, unknown> | undefined;
-  const ownedGateCancellation = run.runtimeMode === "legacy" && run.status === "cancelled" && run.scheduledRetryAttempt === 0
-    && recovery?.kind === "pre_dispatch" && recovery.source === "stale_queued_run_gate" && recovery.providerWorkStarted === false
-    && run.errorCode !== null && run.resultJson?.stopReason === run.errorCode
-    && run.resultJson?.timeoutSource === "stale_queued_run_gate"
+  const ownedGateCancellation = run.runtimeMode === "legacy" && run.status === "cancelled"
+    && hasForkGateReceipt && validForkGateReceipt
     && run.processPid === null && run.processGroupId === null && run.processStartedAt === null
     && run.nativeIssueId === null && run.nativeSessionId === null && run.sessionIdAfter === null;
   if (!isPreDispatchReviewWait(run) && !ownedGateCancellation) return false;
