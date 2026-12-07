@@ -353,14 +353,14 @@ describeEmbeddedPostgres("issue review attention", () => {
         issueId: params.issueId,
         toolName: "demo_tool",
         approvalState: "approved",
-        status: "pending",
+        status: "succeeded",
       }).returning();
       const [request] = await db.insert(toolActionRequests).values({
         companyId,
         invocationId: invocation!.id,
         issueId: params.issueId,
         interactionId: interaction!.id,
-        status: "executing",
+        status: "executed",
         canonicalArgumentsHash: `hash-${params.issueId}`,
         canonicalArgumentsSummary: { type: "object" } as never,
         requestedByAgentId: params.ownerAgentId,

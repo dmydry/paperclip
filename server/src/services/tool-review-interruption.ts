@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lte, sql } from "drizzle-orm";
 import { toolActionRequests, toolConnections, toolInvocations, type Db } from "@paperclipai/db";
 import { writeToolReviewChange } from "./tool-review-work-notifications.js";
 
@@ -40,13 +40,14 @@ export function toolReviewInterruptionService(db: Db, onSettled: (input: {
       return row ? row.at.getTime() : null;
     },
     async sweep(now = new Date()) {
+      const staleAt = new Date(now.getTime() - STALE_EXECUTION_MS);
       let cursor: string | undefined;
       let scanned = 0;
       for (;;) {
         const rows = await db.select({ request: toolActionRequests }).from(toolActionRequests)
           .innerJoin(toolInvocations, invocationJoin).leftJoin(toolConnections, connectionJoin)
           .where(and(
-            eq(toolActionRequests.status, "executing"), dueBy(now),
+            eq(toolActionRequests.status, "executing"), lte(toolActionRequests.updatedAt, staleAt), dueBy(now),
             cursor ? gt(toolActionRequests.id, cursor) : undefined,
           )).orderBy(asc(toolActionRequests.id)).limit(100);
         for (const { request: row } of rows) {

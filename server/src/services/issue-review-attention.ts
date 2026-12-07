@@ -48,20 +48,14 @@ import { activeWakeupRequestStatusCondition } from "./successful-run-handoff-sta
 
 const REVIEW_ATTENTION_ISSUE_CHUNK_SIZE = 500;
 const TOOL_ACTION_RESPONSE_PREFIX = "tool-action-response:";
-// Coverage before the terminal outbox exists. Keep using the dedicated
-// continuation path below after a delivery row has been created.
+// The delivery row is allocated when the review is requested, not on
+// completion. Until the action is terminal, it is not a runnable continuation.
 const governedActionInFlight = sql<boolean>`exists (
   select 1 from ${toolActionRequests}
   where ${toolActionRequests.companyId} = ${issueThreadInteractions.companyId}
     and ${toolActionRequests.issueId} = ${issueThreadInteractions.issueId}
     and ${toolActionRequests.interactionId} = ${issueThreadInteractions.id}
     and ${toolActionRequests.status} in ('pending', 'approved', 'executing')
-    and not exists (
-      select 1 from ${toolActionDeliveries}
-      where ${toolActionDeliveries.actionRequestId} = ${toolActionRequests.id}
-        and ${toolActionDeliveries.companyId} = ${toolActionRequests.companyId}
-        and ${toolActionDeliveries.issueId} = ${toolActionRequests.issueId}
-    )
 )`;
 const CANONICAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -336,7 +330,11 @@ function queryToolActionDeliveryCandidates(
         eq(agents.companyId, companyId),
       ),
     )
-    .where(and(eq(toolActionDeliveries.companyId, companyId), extraWhere));
+    .where(and(
+      eq(toolActionDeliveries.companyId, companyId),
+      sql`${toolActionRequests.status} in ('executed', 'failed', 'rejected', 'expired', 'cancelled')`,
+      extraWhere,
+    ));
 }
 
 export async function listIssueReviewAttentionMap(
