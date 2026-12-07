@@ -90,7 +90,9 @@ describe("AWS connector with minted credentials", () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => { req.actor = { type: "board", userId: actor.actorId, source: "local_implicit", isInstanceAdmin: true } as Express.Request["actor"]; next(); });
-    app.use("/api", toolAccessRoutes(db, { paperclipCloudConnector: null }));
+    app.use("/api", toolAccessRoutes(db, { paperclipCloudConnector: null,
+      remoteHttpEndpointLookup: async () => [{ address: "8.8.8.8", family: 4 }],
+    }));
     app.use(errorHandler);
     // The role does not exist yet, so the draft is saved without a role ARN.
     const draft = await request(app).post(`/api/companies/${org.id}/tools/apps/connect`).send({

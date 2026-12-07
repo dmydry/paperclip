@@ -35,7 +35,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "../../../__tests__/helpers/embedded-postgres.js";
 import { createPostgresRunDispatchAdapter } from "./postgres.js";
-import { legacyExecutionNeedsReconciliation } from "../../../services/legacy-execution-recovery.js";
+import { legacyExecutionNeedsReconciliation, legacyExecutionNeedsReconciliationWithEvidence } from "../../../services/legacy-execution-recovery.js";
 import { settleUnrecoverableExecutions } from "../../../services/execution-recovery-resolution.js";
 import { getExecutionBlocker } from "../../../services/execution-blocker.js";
 import { projectTaskInterruption } from "../../../services/task-interruption-presentation.js";
@@ -1602,7 +1602,7 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
       });
 
       const persisted = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId)).then(rows => rows[0]!);
-      expect(legacyExecutionNeedsReconciliation(persisted)).toBe(false);
+      expect(await legacyExecutionNeedsReconciliationWithEvidence(db, persisted)).toBe(false);
       expect(await getExecutionBlocker(db, companyId, issueId)).toBeNull();
       // Genuine new feedback is admitted after the wait; the old gate created no hold.
       const feedbackRunId = await seedRun({ companyId, agentId, contextSnapshot: {
@@ -1799,7 +1799,7 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
     const adapter = createPostgresRunDispatchAdapter(db);
     await expect(adapter.cancelStaleQueuedRun({ companyId, runId, expectedStatus: "queued", now: new Date() })).resolves.toMatchObject({ outcome: "cancelled", errorCode: "execution_reconciliation_required" });
     const [cancelled] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId));
-    expect(legacyExecutionNeedsReconciliation(cancelled!)).toBe(false);
+    expect(await legacyExecutionNeedsReconciliationWithEvidence(db, cancelled!)).toBe(false);
     expect(await getExecutionBlocker(db, companyId, issueId)).toMatchObject({ cause: "uncertain_external_action" });
   });
 

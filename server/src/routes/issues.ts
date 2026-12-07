@@ -15844,6 +15844,7 @@ export function issueRoutes(
           updateFields.status === "todo" || updateFields.status === "in_progress")) {
         throw conflict("Reconcile the stopped execution before continuing this issue.", {
           code: "execution_reconciliation_required", executionBlocker: commentExecutionBlocker,
+          recoveryActionId: commentExecutionBlocker.recoveryActionId, nextAction: commentExecutionBlocker.nextAction,
         });
       }
       const effectiveMoveToTodoRequested =
@@ -17661,7 +17662,10 @@ export function issueRoutes(
             typeof wakeup.payload.issueId === "string"
               ? wakeup.payload.issueId
               : issue.id;
-          if (commentWakeBlocker && wakeIssueId === issue.id) return;
+          // A person's saved input must reach the queue's durable wait/repair path.
+          const savedUserComment = actor.actorType === "user" && comment && agentId === issue.assigneeAgentId
+            && wakeup.requestedByActorType === "user" && wakeup.payload?.commentId === comment.id;
+          if (commentWakeBlocker && wakeIssueId === issue.id && !savedUserComment) return;
           // Provider turns use the task identifier as their session key. Board
           // messages must resume that same session instead of creating a UUID-keyed fork.
           if (wakeIssueId === issue.id && issue.externalConversationState && issue.identifier) {
@@ -20684,6 +20688,7 @@ export function issueRoutes(
       if (commentExecutionBlocker && explicitMoveToTodoRequested) {
         throw conflict("Reconcile the stopped execution before continuing this issue.", {
           code: "execution_reconciliation_required", executionBlocker: commentExecutionBlocker,
+          recoveryActionId: commentExecutionBlocker.recoveryActionId, nextAction: commentExecutionBlocker.nextAction,
         });
       }
       const effectiveMoveToTodoRequested =
@@ -21286,7 +21291,10 @@ export function issueRoutes(
             typeof wakeup.payload.issueId === "string"
               ? wakeup.payload.issueId
               : currentIssue.id;
-          if (commentWakeBlocker && wakeIssueId === currentIssue.id) return;
+          // Queue admission still holds provider work until stop/repair is proven.
+          const savedUserComment = actor.actorType === "user" && agentId === currentIssue.assigneeAgentId
+            && wakeup.requestedByActorType === "user" && wakeup.payload?.commentId === comment.id;
+          if (commentWakeBlocker && wakeIssueId === currentIssue.id && !savedUserComment) return;
           const key = `${agentId}:${wakeIssueId}`;
           if (wakeups.has(key)) return;
           if (wakeIssueId === currentIssue.id && issue.externalConversationState && currentIssue.identifier) {

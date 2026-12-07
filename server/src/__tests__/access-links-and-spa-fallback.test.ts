@@ -103,6 +103,7 @@ describe.skipIf(!postgresSupport.supported)("static ui deep links", () => {
       bindHost: "127.0.0.1",
       authReady: true,
       companyDeletionEnabled: false,
+      decisionServiceOptions: { wakeOriginAgent: async () => null },
     });
 
     try {

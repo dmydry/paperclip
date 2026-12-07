@@ -564,6 +564,11 @@ describe("connection management Slack, GitHub, email, activity, and local-login 
 
   it("saves delegated Arcade discovery for the responsible user and shares its inventory with that user", async () => {
     const f = await fixture();
+    const assertEndpoint = remoteEndpointGuard.assertPublicRemoteHttpEndpoint;
+    const endpointGuard = vi.spyOn(remoteEndpointGuard, "assertPublicRemoteHttpEndpoint").mockImplementation((url, options, error) =>
+      assertEndpoint(url, url.hostname === "api.arcade.dev"
+        ? { ...options, lookup: async () => [{ address: "8.8.8.8", family: 4 }] }
+        : options, error));
     const transport = vi.spyOn(remoteHttpFetch, "guardedRemoteHttpFetch").mockImplementation(async (url, init) => provider!(String(url), init));
     provider = async (url, init) => {
       const path = new URL(url).pathname;
@@ -596,7 +601,7 @@ describe("connection management Slack, GitHub, email, activity, and local-login 
         expect(result.discovery).toMatchObject({ availability: "available" });
         expect(result.apps).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "arcade", appSlug: "notion" })]));
       }, { timeout: 10_000 });
-    } finally { transport.mockRestore(); provider = null; }
+    } finally { endpointGuard.mockRestore(); transport.mockRestore(); provider = null; }
   });
 
   it("encrypts native local-login checks and replays without exposing device codes in receipts or assets", async () => {

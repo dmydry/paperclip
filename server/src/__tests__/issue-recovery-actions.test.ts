@@ -2158,8 +2158,9 @@ describeEmbeddedPostgres("issue recovery actions", () => {
     const failedRunId = randomUUID(), agentRunId = randomUUID();
     await seedHeartbeatRun({ companyId: fixture.companyId, agentId: fixture.coderId, runId: failedRunId,
       issueId: fixture.sourceIssueId, status: "failed" });
-    await seedHeartbeatRun({ companyId: fixture.companyId, agentId: fixture.coderId, runId: agentRunId });
-    await db.update(issues).set({ status: "blocked" }).where(eq(issues.id, fixture.sourceIssueId));
+    await seedHeartbeatRun({ companyId: fixture.companyId, agentId: fixture.coderId, runId: agentRunId,
+      issueId: fixture.sourceIssueId });
+    await db.update(issues).set({ status: "blocked", checkoutRunId: agentRunId }).where(eq(issues.id, fixture.sourceIssueId));
     const [hold] = await db.insert(issueRecoveryActions).values({
       companyId: fixture.companyId, sourceIssueId: fixture.sourceIssueId, kind: "active_run_watchdog",
       status: "resolved", outcome: "blocked", ownerType: "board", returnOwnerAgentId: fixture.coderId,
@@ -2614,7 +2615,7 @@ describeEmbeddedPostgres("issue recovery actions", () => {
     },
   );
 
-  it("preserves an already reconciled sibling when reconciling ordinary duplicate holds", async () => {
+  it("preserves a sibling decision but supersedes its pending continuation", async () => {
     const { sourceIssueId, siblings, body, action } = await seedDuplicateReconciliationHolds();
     const [reconciledSibling] = await db.update(issueRecoveryActions).set({
       evidence: {
@@ -2627,7 +2628,9 @@ describeEmbeddedPostgres("issue recovery actions", () => {
       .send(body).expect(200);
     const [after] = await db.select().from(issueRecoveryActions)
       .where(eq(issueRecoveryActions.id, reconciledSibling!.id));
-    expect(after).toEqual(reconciledSibling);
+    expect(after).toEqual({ ...reconciledSibling, evidence: { ...reconciledSibling!.evidence,
+      continuationDelivery: "invalidated", continuationSupersededByActionId: action.id,
+    } });
     const [ordinarySibling] = await db.select().from(issueRecoveryActions)
       .where(eq(issueRecoveryActions.id, siblings[1]!.id));
     expect(ordinarySibling!.evidence).toMatchObject({
