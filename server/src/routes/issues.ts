@@ -77,6 +77,7 @@ import { resolveChatTaskAssignment } from "../services/chat-task-assignment.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
 import { inspectWorkspaceSource } from "../services/workspace-source-inspection.js";
 import { getExecutionBlocker } from "../services/execution-blocker.js";
+import { EXECUTION_FINALIZATION_DEADLINE_EXCEEDED } from "../services/execution-control-deadline.js";
 import { EXECUTION_RECONCILIATION_CAUSES, requiresExecutionReconciliation } from "@paperclipai/shared";
 import {
   validateExecutionReconciliation,
@@ -7490,6 +7491,12 @@ export function issueRoutes(
       details: { issueId: issue.id, recoveryActionId: hold.recoveryActionId, cause: hold.cause, nextAction: hold.nextAction },
     });
     return false;
+  }
+
+  function mayQueueCommentForWorkspaceRecovery(blocker: Awaited<ReturnType<typeof getExecutionBlocker>>) {
+    // The queue owns stop verification and retention discovery after a failed finalization.
+    return blocker?.workspaceRepairRequired === true || Boolean(blocker?.recoveryActionId &&
+      blocker.runId && blocker.runStatus === "failed" && blocker.cause === EXECUTION_FINALIZATION_DEADLINE_EXCEEDED);
   }
 
   async function assertExplicitResumeIntentAllowed(
@@ -17663,7 +17670,7 @@ export function issueRoutes(
               ? wakeup.payload.issueId
               : issue.id;
           // Only workspace repair needs to carry saved input across an execution hold.
-          const savedRepairComment = commentWakeBlocker?.workspaceRepairRequired === true
+          const savedRepairComment = mayQueueCommentForWorkspaceRecovery(commentWakeBlocker)
             && actor.actorType === "user" && comment && agentId === issue.assigneeAgentId
             && wakeup.requestedByActorType === "user" && wakeup.payload?.commentId === comment.id;
           if (commentWakeBlocker && wakeIssueId === issue.id && !savedRepairComment) return;
@@ -21295,7 +21302,7 @@ export function issueRoutes(
             typeof wakeup.payload.issueId === "string"
               ? wakeup.payload.issueId
               : currentIssue.id;
-          const savedRepairComment = commentWakeBlocker?.workspaceRepairRequired === true
+          const savedRepairComment = mayQueueCommentForWorkspaceRecovery(commentWakeBlocker)
             && actor.actorType === "user" && agentId === currentIssue.assigneeAgentId
             && wakeup.requestedByActorType === "user" && wakeup.payload?.commentId === comment.id;
           if (commentWakeBlocker && wakeIssueId === currentIssue.id && !savedRepairComment) return;
