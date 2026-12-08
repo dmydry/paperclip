@@ -5,6 +5,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError, unprocessable } from "../errors.js";
 import { normalizeIssueExecutionPolicy } from "../services/issue-execution-policy.js";
+import { idleWorkSnapshot } from "../services/task-admission.js";
 import { issueRoutes } from "../routes/issues.js";
 import { errorHandler } from "../middleware/index.js";
 
@@ -1458,9 +1459,16 @@ describe("issue comment reopen routes", () => {
 
     it("rechecks a hold installed after the comment was persisted before queuing a wake", async () => {
       mockIssueService.getById.mockResolvedValue(makeIssue("in_progress"));
-      mockGetExecutionBlocker.mockResolvedValueOnce(null).mockResolvedValue(blocker);
-      expect((await comment("New review feedback")).status).toBe(method === "post" ? 201 : 200);
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      const postCommitCheck = Promise.withResolvers<typeof blocker>();
+      mockGetExecutionBlocker.mockResolvedValueOnce(null).mockReturnValue(postCommitCheck.promise);
+      await vi.waitFor(() => expect(idleWorkSnapshot().active).toBe(0));
+      try {
+        expect((await comment("New review feedback")).status).toBe(method === "post" ? 201 : 200);
+        expect(idleWorkSnapshot().active).toBe(1);
+      } finally {
+        postCommitCheck.resolve(blocker);
+      }
+      await vi.waitFor(() => expect(idleWorkSnapshot().active).toBe(0));
       expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
     });
   });

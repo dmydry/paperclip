@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb } from "@paperclipai/db";
+import { heartbeatService } from "../services/heartbeat.js";
+import { idleWorkSnapshot } from "../services/task-admission.js";
 import {
   CAPABILITY_HIGH_RISK_SEMANTIC_VECTORS,
   CAPABILITY_SEMANTIC_CONFORMANCE_IDS,
@@ -34,6 +36,7 @@ if (!embeddedSupport.supported) {
 describeEmbedded("Paperclip semantic mock/production conformance", () => {
   let temporary: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
   let mock: Awaited<ReturnType<typeof CapabilityMockSemanticConformanceAdapter.create>> | null = null;
+  let db: ReturnType<typeof createDb>;
 
   const base = CAPABILITY_SEMANTIC_CONFORMANCE_IDS;
   const ids: PaperclipSemanticConformanceIds = {
@@ -61,20 +64,25 @@ describeEmbedded("Paperclip semantic mock/production conformance", () => {
 
   beforeAll(async () => {
     temporary = await startEmbeddedPostgresTestDatabase("paperclip-semantic-conformance-");
-    const db = createDb(temporary.connectionString);
+    db = createDb(temporary.connectionString);
     await seedPaperclipSemanticConformance(db, ids);
     mock = await CapabilityMockSemanticConformanceAdapter.create();
   }, 30_000);
 
   afterAll(async () => {
-    await mock?.stop();
-    await temporary?.cleanup();
+    try {
+      await mock?.stop();
+      await vi.waitFor(() => expect(idleWorkSnapshot().active).toBe(0), { timeout: 5_000 });
+      if (db) await heartbeatService(db).drainActiveRunExecutions();
+    } finally {
+      await temporary?.cleanup();
+    }
   });
 
   it("matches authorization, state, audit, retry, document, continuation, and terminal semantics", async () => {
     if (!temporary || !mock) throw new Error("semantic_conformance_fixture_not_started");
     const production = await PaperclipProductionSemanticConformanceAdapter.create(
-      createDb(temporary.connectionString),
+      db,
       ids,
     );
 

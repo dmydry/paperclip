@@ -73,6 +73,7 @@ import { reconstructWorkspaceSchema } from "@paperclipai/shared";
 import { hasQueuedInteractionResponse } from "../services/queued-interaction-response.js";
 import { deliverConversationComments, heldConversationComments, isConversation } from "../services/agent-conversations.js";
 import { assertOnboardingFirstTaskDependenciesAllowed } from "../services/onboarding-first-task-admission.js";
+import { trackIdleWork } from "../services/task-admission.js";
 import { resolveChatTaskAssignment } from "../services/chat-task-assignment.js";
 import { issueRecoveryActionReadModel } from "../services/issue-recovery-actions.js";
 import { inspectWorkspaceSource } from "../services/workspace-source-inspection.js";
@@ -17645,7 +17646,7 @@ export function issueRoutes(
       });
 
       // Merge all wakeups from this update into one enqueue per agent to avoid duplicate runs.
-      void (async () => {
+      void trackIdleWork((async () => {
         type WakeupRequest = NonNullable<
           Parameters<typeof heartbeat.wakeup>[1]
         >;
@@ -18076,7 +18077,7 @@ export function issueRoutes(
           }
         }
 
-        for (const { agentId, wakeup } of wakeups.values()) {
+        await Promise.all(Array.from(wakeups.values(), ({ agentId, wakeup }) =>
           heartbeat
             .wakeup(agentId, wakeup)
             .then((wakeRun) => {
@@ -18118,9 +18119,11 @@ export function issueRoutes(
                 { err, issueId: issue.id, agentId },
                 "failed to wake agent on issue update",
               ),
-            );
-        }
-      })();
+            ),
+        ));
+      })()).catch((err) =>
+        logger.warn({ err, issueId: issue.id }, "failed to prepare wakes on issue update"),
+      );
 
       await queueTaskWatchdogEvaluation(issue, actor.runId);
       const changes = issueResponse.changes ?? {};
@@ -21286,7 +21289,7 @@ export function issueRoutes(
       });
 
       // Merge all wakeups from this comment into one enqueue per agent to avoid duplicate runs.
-      void (async () => {
+      void trackIdleWork((async () => {
         type WakeupRequest = NonNullable<
           Parameters<typeof heartbeat.wakeup>[1]
         >;
@@ -21564,7 +21567,7 @@ export function issueRoutes(
           }
         }
 
-        for (const { agentId, wakeup } of wakeups.values()) {
+        await Promise.all(Array.from(wakeups.values(), ({ agentId, wakeup }) =>
           heartbeat
             .wakeup(agentId, wakeup)
             .then((wakeRun) => {
@@ -21606,9 +21609,11 @@ export function issueRoutes(
                 { err, issueId: currentIssue.id, agentId },
                 "failed to wake agent on issue comment",
               ),
-            );
-        }
-      })();
+            ),
+        ));
+      })()).catch((err) =>
+        logger.warn({ err, issueId: currentIssue.id }, "failed to prepare wakes on issue comment"),
+      );
 
 
       await queueTaskWatchdogEvaluation(currentIssue, actor.runId);
