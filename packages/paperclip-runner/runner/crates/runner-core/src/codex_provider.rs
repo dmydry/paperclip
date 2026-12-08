@@ -640,8 +640,22 @@ impl CodexProviderConfig {
             ));
         }
         if self.args.len() > 64
-            || self.args.iter().any(|argument| {
-                argument.len() > 4096 || argument.chars().any(|character| character == '\0')
+            || self.args.iter().enumerate().any(|(index, argument)| {
+                // Assigned skill roots are serialized together into each filesystem override.
+                let filesystem_override = self.provider == "codex"
+                    && index > 0
+                    && self.args[index - 1] == "-c"
+                    && argument.ends_with('}')
+                    && matches!(
+                        argument.split_once("={"),
+                        Some((
+                            "permissions.paperclip-runner-workspace-only.filesystem"
+                                | "permissions.paperclip-runner-workspace-read-only.filesystem",
+                            _,
+                        ))
+                    );
+                let max_bytes = if filesystem_override { 16 * 1024 } else { 4096 };
+                argument.len() > max_bytes || argument.contains('\0')
             })
         {
             return Err(LocalRunnerError::invalid(

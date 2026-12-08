@@ -321,6 +321,96 @@ fn provider_config(directory: &Path, switches: &[&str]) -> CodexProviderConfig {
     }
 }
 
+#[test]
+fn codex_launch_accepts_long_filesystem_profiles_with_many_skills() {
+    let directory = temporary_directory("long-filesystem-profiles");
+    let runner_config = durable_config(&directory);
+    let mut config = provider_config(&directory, &[]);
+    let skill_rules = (0..19)
+        .map(|i| format!(r#""/runtime/assets/{i}/{}"="read""#, "x".repeat(215)))
+        .collect::<Vec<_>>()
+        .join(",");
+    for profile in ["workspace-only", "workspace-read-only"] {
+        let arg =
+            format!("permissions.paperclip-runner-{profile}.filesystem={{{skill_rules}}}");
+        assert!(arg.len() > 4096);
+        config.args.extend(["-c".to_owned(), arg]);
+    }
+    config.args.push("app-server".to_owned());
+    let mut executor = CodexCommandExecutor::with_runner_config(&directory, &runner_config);
+    executor
+        .execute(&command(
+            "prepare",
+            1,
+            "run.prepare",
+            json!({"provider":config}),
+        ))
+        .unwrap();
+    executor
+        .execute(&command("open", 2, "session.open", json!({})))
+        .unwrap();
+    executor
+        .execute(&command(
+            "start",
+            3,
+            "turn.start",
+            json!({"text":"Check native startup."}),
+        ))
+        .unwrap();
+    wait_for_executor_event(&mut executor, "turn.completed");
+    executor.shutdown().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn codex_launch_keeps_other_argument_bounds() {
+    let directory = temporary_directory("filesystem-profile-argument-bounds");
+    let mut config = provider_config(&directory, &[]);
+    let filesystem = |value: String| {
+        format!(r#"permissions.paperclip-runner-workspace-only.filesystem={{"/{value}"="read"}}"#)
+    };
+    let long_profile = filesystem("x".repeat(4500));
+    for (name, args) in [
+        ("ordinary 4097-byte argument", vec!["x".repeat(4097)]),
+        (
+            "unrelated override",
+            vec!["-c".to_owned(), format!("other={}", "x".repeat(4500))],
+        ),
+        ("missing override flag", vec![long_profile.clone()]),
+        (
+            "malformed profile",
+            vec!["-c".to_owned(), format!("{long_profile}z")],
+        ),
+        (
+            "oversized profile",
+            vec!["-c".to_owned(), filesystem("x".repeat(16 * 1024))],
+        ),
+        (
+            "NUL in the long profile",
+            vec!["-c".to_owned(), filesystem(format!("{}\0", "x".repeat(4500)))],
+        ),
+        ("too many arguments", vec!["x".to_owned(); 65]),
+    ] {
+        config.args = args;
+        let error = config.validate().expect_err(name).to_string();
+        assert!(
+            error.contains("Codex arguments exceed the bounded launch contract"),
+            "{name}: {error}"
+        );
+    }
+    config.provider = "opencode".to_owned();
+    config.driver = "opencode_server".to_owned();
+    config.provider_version = "1.18.34".to_owned();
+    config.model = Some("test/model".to_owned());
+    config.args = vec!["-c".to_owned(), long_profile];
+    let error = config.validate().unwrap_err().to_string();
+    assert!(
+        error.contains("Codex arguments exceed the bounded launch contract"),
+        "{error}"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
 fn dormant_source_fixture(directory: &Path) -> (DurableRunnerConfig, Value) {
     dormant_source_fixture_with_switches(directory, &[])
 }
